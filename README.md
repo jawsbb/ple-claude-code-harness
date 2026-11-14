@@ -1,49 +1,61 @@
-# plan-verify: planner, worker, and verifier on Claude Opus 5.5
+# ple-harness: plan, work, verify on Claude Opus 5.5 (Anthropic Messages API)
 
-Builds on [`minimal`](../minimal/) by running the same agent loop across three
-distinct roles (planner, worker, and verifier) in separate conversations using
-`google-cloud/claude-opus-5-5`. Run `diff -u ../minimal/serve.py serve.py` to
-see the exact changes from `minimal`.
+A Python harness for the PLE benchmark. Each task runs three roles in separate
+conversations: a planner (read-only) writes a plan per deliverable, a worker
+produces the deliverables and the final message, and a verifier with a fresh
+context checks the files and sends gaps back to the worker (up to two rounds).
 
-## How it works
-
-`agent()` wraps `minimal`'s tool-calling loop (including backoff retries and
-context-overflow trimming) as a reusable function that takes a message history,
-a tool list, and a step deadline. `solve()` calls it across three stages:
-
-1. The planner (`bash`, `read_file`) explores the project files and writes a
-   structured plan covering each required deliverable, its path and format, the
-   engineering method, and how to verify the result.
-2. The worker (`bash`, `read_file`, `write_file`) takes the task instruction and the planner's plan, produces the deliverables, and writes the summary used as `final_message`.
-3. The verifier (`bash`, `read_file`) starts a fresh conversation containing
-   only the task instruction, the plan, and the worker's summary (without the
-   worker's intermediate reasoning). It inspects the generated deliverables and
-   replies either `PASS` or a numbered list of issues. Any issues are fed back
-   into the worker's conversation for a fix round (up to two verify-and-fix
-   rounds total).
-
-### Time budget allocation
-
-| Step | Wraps up when |
-|---|---|
-| Planner | 10% of total task time is used (`PLAN_SHARE`) |
-| Worker | 25% of total task time remains (`CHECK_SHARE`) |
-| Verifier | 12.5% of total task time remains |
-| Fix round | 4 minutes remain (`WRAP_UP_SEC`) |
-
-A verification or fix step only starts if at least 2 minutes remain before its
-wrap-up deadline (`MIN_STEP_SEC`); otherwise it is skipped so the harness
-doesn't start a toolless turn. Each step's final wrap-up call gets up to 4
-minutes (`WRAP_UP_SEC`). Like `minimal`, this starter does not call task MCP
-servers, so `kit check` prints a warning at the `mcp` stage.
+It calls Claude through the native Anthropic Messages API with the official
+`anthropic` SDK. The evaluator sets `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY`
+and `MODEL_NAME` both for local `anthropic/claude-opus-5-5` runs and for the
+`google-cloud/claude-opus-5-5` gateway, so dev and submission share one code
+path.
 
 | File | Purpose |
 |---|---|
-| `serve.py` | Multi-role loop, time budgeting, and role prompts |
-| `taskbridge.py` | Serve protocol implementation (shared across Python samples) |
-| `requirements.txt` | Pinned `openai` and `websockets` dependencies |
-| `submission.yaml` | Model declaration, build command, and server startup command |
+| `serve.py` | Role prompts, time budget per role, entry point |
+| `agent.py` | Tool loop of one conversation: deadlines, wrap-up, compaction, final message |
+| `model.py` | Streamed Messages call: effort, caching, retries, token usage log |
+| `tools.py` | `bash`, `read_file` (images as image blocks), `write_file`, `edit_file` |
+| `task_mcp.py` | The task's MCP tools: direct tools or `mcp_find`/`mcp_call` |
+| `taskbridge.py` | The kit's protocol library, unchanged |
 
-## Customizing
+## Design
 
-You can switch `model_api` in `submission.yaml` to any model in [`docs/models.md`](../../docs/models.md). The code reads `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `MODEL_NAME`, and `MAX_OUTPUT_TOKENS` (default `32000`, configurable under `env:`). Role prompts (`PLANNER`, `WORKER`, `VERIFIER`) and time-share constants live at the top of `serve.py`.
+- **Requests**: adaptive thinking, `output_config.effort` from `EFFORT`
+  (default `max`, set in `submission.yaml`), `max_tokens` 64000 (doubled up
+  to 128K if a turn spends it all on thinking), streaming, `tool_choice`
+  `auto` or `none` only. No sampling parameters, strict tools, beta headers,
+  mid-conversation system messages or provider-hosted tools.
+- **Caching**: `cache_control` on the system prompt and on the last two user
+  turns (3 of 4 breakpoints); system prompt and tools stay fixed for a
+  conversation.
+- **Context**: append-only conversations, so Claude's thinking blocks stay
+  valid. At `COMPACT_AT_TOKENS` (default 250000) Claude writes notes and the
+  conversation restarts from the role's prompt plus the notes. If the API says
+  the context is full, the notes come from a copy with every thinking block
+  removed and old tool results shortened.
+- **Deadlines**: each role wraps up at its share of `agent_timeout_sec` with a
+  tool-less call; tool results show the minutes left; bash timeouts stop at the
+  step's deadline; the worker's latest text is always the final message, so a
+  cancel still sends `done` with a summary.
+- **Retries**: 408/409/429/5xx, connection errors, in-stream errors and streams
+  without a stop reason are retried with backoff (partial replies discarded);
+  a 400 is never resent unchanged.
+- **Usage**: every call logs input, cache read/write and output tokens to
+  stderr (`serve.log`) with running task totals, and reports `usage` to the
+  evaluator.
+
+Optional `env:` settings: `EFFORT`, `MAX_OUTPUT_TOKENS`, `COMPACT_AT_TOKENS`.
+
+## Attribution
+
+Derived from the PLE kit's sample submissions (Apache-2.0, Copyright 2026
+Google LLC): role orchestration and time budget from `plan-verify`; MCP
+discovery, tool clipping, bash timeout, retries and deadline handling from
+`custom-openai`; image viewing from `agy-gemini` and `pi-opus`; `taskbridge.py`
+unchanged.
+
+## License
+
+Apache-2.0, see `LICENSE`.
