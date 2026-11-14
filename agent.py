@@ -26,8 +26,13 @@ When the prompt grows past `COMPACT_AT_TOKENS` (or the API reports the context
 is full), Claude writes notes on its work and the conversation restarts from
 the role's first prompt plus those notes: no earlier turn or thinking block is
 replayed ("simple compaction"). If the context is already too full to ask for
-notes, they are asked from a copy without any thinking blocks and with old tool
-results shortened, which the API accepts because no thinking block remains.
+notes (or a replayed thinking block is refused), the notes are asked in a fresh
+conversation holding a text-only transcript of the work, so no thinking block
+is involved at all.
+
+A role never raises a model failure: retries run until the role's deadline,
+then the role wraps up, and a worker that produced no answer leaves a fallback
+summary (files written, last notes) as the final message.
 """
 
 from __future__ import annotations
@@ -39,9 +44,14 @@ from typing import Any
 import anthropic
 
 import model
-from tools import Toolbox, describe, text_block
+from tools import Toolbox, clip, describe, text_block
 
-COMPACT_AT_TOKENS = int(os.environ.get("COMPACT_AT_TOKENS", "250000"))
+# Opus 5.5 has a 1M-token context; compaction stays well below it, leaving room
+# for the largest output. The default also bounds the cost of each turn.
+COMPACT_AT_TOKENS = min(
+    int(os.environ.get("COMPACT_AT_TOKENS", "250000")),
+    model.CONTEXT_WINDOW - model.OUTPUT_CEILING - 100_000,
+)
 # Claude takes at most 100 images per request (and 32 MB in all)
 MAX_IMAGES = 60
 MAX_IMAGE_B64 = 16_000_000
@@ -50,7 +60,8 @@ MAX_IMAGE_B64 = 16_000_000
 WRAP_UP_SEC = 300
 TOOL_SLOTS = 4  # tool calls run at once (the evaluator allows 8 requests in flight)
 MAX_NUDGES = 2
-CUT_KEEP = 1000  # characters an old tool result keeps when the context is full
+RESULT_KEEP = 2000  # characters of each tool result in a text-only transcript
+TRANSCRIPT_CHARS = 400_000
 
 WRAP_UP = (
     "Time is up for this step. Stop working and reply now, without calling a"
@@ -63,10 +74,31 @@ NOTES = (
     " file you created or changed (path and state), the numbers and decisions"
     " so far, and what remains to do. Be specific; do not call a tool."
 )
+TRANSCRIPT = (
+    "Below is a text-only transcript of your work on a task so far (your"
+    " reasoning and images are left out, and long tool results are cut).\n\n"
+)
 
 
 def text_of(message: Any) -> str:
   return "".join(b.text for b in message.content if b.type == "text").strip()
+
+
+def transcript(messages: list[dict[str, Any]]) -> str:
+  """Renders a conversation as plain text: texts, tool calls and cut tool results."""
+  lines = []
+  for m in messages:
+    content = m["content"]
+    for b in [text_block(content)] if isinstance(content, str) else content:
+      kind = b["type"] if isinstance(b, dict) else b.type
+      if kind == "text":
+        lines.append(f"[{m['role']}] {b['text'] if isinstance(b, dict) else b.text}")
+      elif kind == "tool_use":
+        lines.append(f"[tool call] {describe(b.name, b.input)}")
+      elif kind == "tool_result":
+        text = "\n".join(c["text"] for c in b["content"] if c["type"] == "text")
+        lines.append(f"[tool result] {clip(text, RESULT_KEEP)}")
+  return clip("\n".join(lines), TRANSCRIPT_CHARS)
 
 
 class Agent:
@@ -84,11 +116,19 @@ class Agent:
       final: bool = False,
   ):
     self.session, self.toolbox, self.totals = session, toolbox, totals
-    self.name, self.system, self.prompt, self.final = name, system, prompt, final
-    self.tools = toolbox.specs(read_only)
+    self.name, self.base_system, self.prompt, self.final = name, system, prompt, final
+    self.read_only = read_only
+    self.set_tools()
     self.max_tokens = model.MAX_OUTPUT_TOKENS
     self.slots = asyncio.Semaphore(TOOL_SLOTS)
+    self.answer = ""  # the latest answer given without a tool call
+    self.notes = ""  # the latest notes written at a compaction
     self.restart(prompt)
+
+  def set_tools(self) -> None:
+    """System prompt and tools, fixed for a conversation (they depend on the MCP mode)."""
+    self.system = self.base_system + self.toolbox.mcp.prompt
+    self.tools = self.toolbox.specs(self.read_only)
 
   def restart(self, prompt: str) -> None:
     self.messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
@@ -105,17 +145,24 @@ class Agent:
     else:
       last["content"].append(text_block(text))
 
-  async def call(self, reserve: float, tool_choice: str = "auto", messages=None) -> Any:
-    on_text = None
-    if self.final:
-      def on_text(text):  # a cancel mid-answer still delivers the text so far
+  def fallback(self) -> str:
+    """A summary for a worker that gave no answer: the files it wrote and its notes."""
+    return self.toolbox.report(self.notes)
+
+  def answered(self, text: str) -> str:
+    """Records an answer given without a tool call; a worker's becomes the final message."""
+    if text:
+      self.answer = text
+      if self.final:
         self.session.final_message = text
+    return text
+
+  async def call(self, reserve: float, tool_choice: str = "auto", messages=None) -> Any:
     message = await model.call(
         self.session,
         self.totals,
         self.name,
         reserve=reserve,
-        on_text=on_text,
         system=self.system,
         tools=self.tools,
         messages=self.messages if messages is None else messages,
@@ -132,18 +179,24 @@ class Agent:
     return message
 
   async def ask(self, reserve: float, tool_choice: str = "auto") -> Any:
-    """`call` with recovery from the two 400s an append-only history can still meet."""
+    """`call`, recovering once from a 400 that a restart of the conversation fixes.
+
+    A full context or a refused thinking block restarts from notes. A task MCP
+    tool whose schema Claude refuses switches all roles to mcp_find/mcp_call
+    (the tool list changes, so the conversation restarts too).
+    """
     try:
       return await self.call(reserve, tool_choice)
     except anthropic.BadRequestError as exc:
-      if model.context_full(exc):
-        await self.compact(reserve, full=True)
-      elif model.thinking_mismatch(exc):
-        # one-time recovery: replay no thinking block from here on
-        await model.log(self.session, f"{self.name}: thinking blocks dropped after: {exc}")
-        self.strip_thinking(self.messages)
-      else:
+      schema = model.tool_schema_refused(exc) and self.toolbox.mcp.direct
+      if not (schema or model.context_full(exc) or model.thinking_mismatch(exc)):
         raise
+      await model.log(self.session, f"{self.name}: restarting after: {str(exc)[:500]}")
+      if schema:
+        self.toolbox.mcp.use_catalog()
+        self.set_tools()
+      if len(self.messages) > 1:
+        await self.compact(reserve, full=True)
     return await self.call(reserve, tool_choice)
 
   async def run(self, until: float, last: bool = False) -> str:
@@ -164,14 +217,14 @@ class Agent:
         return await self.wrap_up(head, last)
       try:
         reply = await self.ask(reserve=until)
-      except (model.CutOff, model.OutOfTime):
+      except model.FAILURES as exc:
+        if not isinstance(exc, (model.CutOff, model.OutOfTime)):
+          await model.log(self.session, f"{self.name}: giving up on the model: {type(exc).__name__}")
         return await self.wrap_up(head, last)
       text = text_of(reply)
       calls = [b for b in reply.content if b.type == "tool_use"]
       if text or calls:
         self.messages.append({"role": "assistant", "content": reply.content})
-      if self.final and head + text:
-        self.session.final_message = head + text
       if reply.stop_reason == "refusal":
         await model.log(self.session, f"{self.name}: refusal {reply.stop_details}")
       if not calls:
@@ -187,7 +240,7 @@ class Agent:
             self.max_tokens = min(2 * self.max_tokens, model.OUTPUT_CEILING)
           continue
         if text or nudges >= MAX_NUDGES:
-          return head + text
+          return self.answered(head + text)
         nudges += 1
         self.add_user("Continue the task; when it is done, reply with your answer.")
         continue
@@ -197,6 +250,8 @@ class Agent:
       if left is not None:
         results.append(text_block(f"[{max(0, int((left - until) // 60))} minutes left for this step]"))
       self.messages.append({"role": "user", "content": results})
+      if self.final and not self.answer:  # a cancel before any answer still reports the work
+        self.session.final_message = self.fallback()
       if self.context > COMPACT_AT_TOKENS:
         await self.compact(until)
 
@@ -255,78 +310,42 @@ class Agent:
     await model.log(self.session, f"{self.name}: wrap-up")
     self.add_user(WRAP_UP)
     try:
-      reply = await self.call(reserve=reserve, tool_choice="none")
-    except (model.CutOff, model.OutOfTime, anthropic.APIError, model.StreamCut) as exc:
+      reply = await self.ask(reserve=reserve, tool_choice="none")
+    except model.FAILURES as exc:
       await model.log(self.session, f"{self.name}: wrap-up failed: {type(exc).__name__}")
-      return head
+      return self.answered(head)
     text = head + text_of(reply)
     if text:
       self.messages.append({"role": "assistant", "content": reply.content})
-      if self.final:
-        self.session.final_message = text
-    return text
+    return self.answered(text)
 
   async def compact(self, reserve: float, full: bool = False) -> None:
-    """Restarts the conversation from the role's prompt and Claude's notes on the work."""
-    request = list(self.messages)
+    """Restarts the conversation from the role's prompt and Claude's notes on the work.
+
+    With `full`, the notes come from a fresh conversation holding a text-only
+    transcript, and the conversation restarts even without notes.
+    """
     if full:
-      request = [dict(m) for m in request]
-      self.strip_thinking(request)
-      shorten_results(request)
-    last = request[-1]
-    request[-1] = {
-        **last,
-        "content": [
-            *(
-                [text_block(last["content"])]
-                if isinstance(last["content"], str)
-                else last["content"]
-            ),
-            text_block(NOTES),
-        ],
-    }
+      request = [{"role": "user", "content": TRANSCRIPT + transcript(self.messages) + "\n\n" + NOTES}]
+    else:
+      last = self.messages[-1]
+      request = [*self.messages[:-1], {**last, "content": [
+          *([text_block(last["content"])] if isinstance(last["content"], str) else last["content"]),
+          text_block(NOTES),
+      ]}]
     try:
       notes = text_of(await self.call(reserve, "none", messages=request))
-    except (model.CutOff, model.OutOfTime, anthropic.APIError, model.StreamCut) as exc:
+    except model.FAILURES as exc:
       await model.log(self.session, f"{self.name}: notes failed: {type(exc).__name__}: {str(exc)[:300]}")
       notes = ""
     if not notes and not full:
       return  # keep going; the next check tries again
+    self.notes = notes or self.notes
     await model.log(self.session, f"{self.name}: context restarted from notes ({len(notes)} chars)")
     self.restart(
         f"{self.prompt}\n\n## Your notes on the work so far\n(The earlier turns"
         " were removed to save context; check files you wrote with your tools"
         " when in doubt.)\n"
-        + (notes or "(no notes could be written; inspect the files to see what was done)")
+        + (self.notes or "(no notes could be written; inspect the files to see what was done)")
         + "\n\nContinue the task."
     )
-
-  @staticmethod
-  def strip_thinking(messages: list[dict[str, Any]]) -> None:
-    """Removes every thinking block (allowed: none is left to fail its check)."""
-    for n, m in enumerate(messages):
-      if m["role"] == "assistant":
-        kept = [
-            b for b in m["content"]
-            if getattr(b, "type", None) not in ("thinking", "redacted_thinking")
-        ]
-        messages[n] = {**m, "content": kept}
-
-
-def shorten_results(messages: list[dict[str, Any]]) -> None:
-  """Shortens tool results before the newest turn and drops their images (copies only)."""
-  for n, m in enumerate(messages[:-1]):
-    if m["role"] != "user" or isinstance(m["content"], str):
-      continue
-    content = []
-    for b in m["content"]:
-      if b.get("type") == "tool_result":
-        text = "\n".join(
-            c["text"] if c["type"] == "text" else "[image removed]"
-            for c in b["content"]
-        )
-        if len(text) > 2 * CUT_KEEP:
-          text = text[:CUT_KEEP] + "\n[... cut to save context]"
-        b = {**b, "content": [text_block(text)]}
-      content.append(b)
-    messages[n] = {**m, "content": content}

@@ -16,8 +16,9 @@
 """The task's own MCP tools, ported from the kit's `custom-openai` sample.
 
 A small catalog is offered to Claude as direct tools (`<server>__<tool>`); a
-large one (catalogs can reach ~500 KB) only through `mcp_find` and `mcp_call`,
-with the tool names listed in the system prompt.
+large one (catalogs can reach ~500 KB), or one whose schemas the API refuses,
+only through `mcp_find` and `mcp_call`, with the tool names listed in the
+system prompt.
 """
 
 from __future__ import annotations
@@ -199,15 +200,22 @@ class MCPTools:
         and all(direct_ok(d["input_schema"]) for d in direct)
     ):
       self.direct, self.specs, self.prompt = True, direct, MCP_DIRECT
-      return
+    else:
+      self.use_catalog()
+    await log(
+        f"MCP: {len(self.tools)} tools offered"
+        f" {'directly' if self.direct else 'through mcp_find/mcp_call'}"
+    )
+
+  def use_catalog(self) -> None:
+    """Offers the tools through mcp_find/mcp_call, their names listed in the prompt."""
     servers: dict[str, list[str]] = {}
     for name, (server, _) in self.tools.items():
       servers.setdefault(server.name, []).append(name)
-    self.specs = FIND_TOOLS
+    self.direct, self.specs = False, FIND_TOOLS
     self.prompt = MCP_CATALOG.format(
         catalog="\n".join(f"{s}: {', '.join(n)}" for s, n in servers.items())
     )
-    await log(f"MCP: {len(self.tools)} tools offered through mcp_find/mcp_call")
 
   def handles(self, name: str) -> bool:
     return name in ("mcp_find", "mcp_call") or name in self.tools

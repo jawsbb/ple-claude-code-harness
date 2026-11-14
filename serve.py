@@ -28,15 +28,16 @@ Roles and time budget come from the kit's `plan-verify` sample:
 
 The planner and verifier get `bash`, `read_file` and the task's MCP tools, and
 are told not to change anything. The agent loop is in `agent.py`, the model
-call in `model.py`, the tools in `tools.py` and `task_mcp.py`.
+call in `model.py`, the tools in `tools.py` and `task_mcp.py`, the fair-play
+guard on grading paths in `guard.py`. A role never raises a model failure, so
+the task always ends with `done` and a final message.
 """
 
 from __future__ import annotations
 
 import sys
 
-import anthropic
-
+import guard
 import model
 import taskbridge
 from agent import WRAP_UP_SEC, Agent
@@ -54,7 +55,9 @@ MAX_FIX_ROUNDS = 2
 
 CONTAINER = """Your tools act in a Linux container with no internet access; bash starts in {workdir}. read_file \
 shows images, so you can look at drawings and pictures (convert other formats to PNG first if needed). \
-{time}{mcp}"""
+{time}
+
+""" + guard.PROMPT
 
 PLANNER = """You plan an engineering task that another engineer will carry out. Inspect the task's files and tools, \
 but do not create or change any file or any data held by the task's tools. Then reply with the plan: each \
@@ -129,7 +132,7 @@ async def roles(session: taskbridge.Session, toolbox: Toolbox, totals: model.Tot
         toolbox,
         totals,
         name,
-        system.format(workdir=session.workdir, time=time, mcp=toolbox.mcp.prompt),
+        system.format(workdir=session.workdir, time=time),
         read_only,
         prompt,
         final,
@@ -137,11 +140,7 @@ async def roles(session: taskbridge.Session, toolbox: Toolbox, totals: model.Tot
 
   task = session.instruction
   planner = agent("planner", PLANNER, True, task, until(1 - PLAN_SHARE))
-  try:
-    plan = await planner.run(until(1 - PLAN_SHARE))
-  except anthropic.APIError as exc:  # the worker can do without a plan
-    await model.log(session, f"planner failed: {exc}")
-    plan = ""
+  plan = await planner.run(until(1 - PLAN_SHARE))
   await model.log(session, f"plan: {plan[:1000]}")
   worker = agent(
       "worker",
@@ -152,6 +151,8 @@ async def roles(session: taskbridge.Session, toolbox: Toolbox, totals: model.Tot
       final=True,
   )
   summary = await worker.run(until(CHECK_SHARE))
+  if not summary:  # no answer came: report the files written and the notes
+    summary = session.final_message = worker.fallback()
   for _ in range(MAX_FIX_ROUNDS):
     if not time_for(until(CHECK_SHARE / 2)):
       break
@@ -160,14 +161,10 @@ async def roles(session: taskbridge.Session, toolbox: Toolbox, totals: model.Tot
         f" summary\n{summary}"
     )
     verifier = agent("verifier", VERIFIER, True, review, until(CHECK_SHARE / 2))
-    try:
-      verdict = await verifier.run(until(CHECK_SHARE / 2))
-    except anthropic.APIError as exc:  # keep the work as it is
-      await model.log(session, f"verifier failed: {exc}")
-      break
+    verdict = await verifier.run(until(CHECK_SHARE / 2))
     await model.log(session, f"verifier: {verdict[:1000]}")
     # PASS alone in any letter case (Markdown emphasis and a full stop aside),
-    # or an empty reply, names no gaps
+    # or an empty reply (also a verifier the model failed), names no gaps
     if verdict.strip("*_. \r\n\t").upper() in ("", "PASS") or not time_for(WRAP_UP_SEC):
       break
     worker.add_user(
@@ -175,7 +172,7 @@ async def roles(session: taskbridge.Session, toolbox: Toolbox, totals: model.Tot
         f" gaps:\n{verdict}\n\nFix them, then reply with your updated summary."
     )
     summary = await worker.run(WRAP_UP_SEC, last=True) or summary
-  return summary or session.final_message
+  return summary
 
 
 if __name__ == "__main__":

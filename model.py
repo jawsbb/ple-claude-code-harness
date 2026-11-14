@@ -30,7 +30,7 @@ import os
 import random
 import re
 import sys
-from typing import Any, Callable
+from typing import Any
 
 import anthropic
 import httpx2
@@ -46,6 +46,9 @@ if EFFORT not in EFFORTS:
 # limit with nothing usable doubles it, up to the model's 128K.
 MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "64000"))
 OUTPUT_CEILING = 128_000
+CONTEXT_WINDOW = 1_000_000  # Claude Opus 5.5
+# Waits between attempts. With a task deadline the last one repeats until the
+# caller's reserve; without one the call gives up after the list.
 RETRY_WAITS = (5, 15, 30, 60, 120, 240)
 CACHE = {"type": "ephemeral"}
 CONTEXT_FULL = re.compile(
@@ -55,6 +58,8 @@ CONTEXT_FULL = re.compile(
 )
 # A replayed thinking block that no longer matches its conversation prefix.
 THINKING_BINDING = re.compile(r"thinking.{0,80}(signature|bound to)", re.I | re.S)
+# A tool definition the API refuses, e.g. "tools.3.custom.input_schema: ..."
+TOOL_SCHEMA = re.compile(r"tools\.\d+|input_schema", re.I)
 
 # Retries are handled in call(), so the SDK makes none. The read timeout only
 # has to outlast a silent stretch of the stream (the API sends pings); it stays
@@ -75,6 +80,10 @@ class CutOff(Exception):
 
 class StreamCut(Exception):
   """The stream ended without a stop reason (dropped connection)."""
+
+
+# Everything a model call can end with besides a message.
+FAILURES = (anthropic.APIError, httpx2.HTTPError, StreamCut, CutOff, OutOfTime)
 
 
 class Totals:
@@ -108,6 +117,12 @@ def context_full(exc: Exception) -> bool:
 def thinking_mismatch(exc: Exception) -> bool:
   return isinstance(exc, anthropic.BadRequestError) and bool(
       THINKING_BINDING.search(str(exc))
+  )
+
+
+def tool_schema_refused(exc: Exception) -> bool:
+  return isinstance(exc, anthropic.BadRequestError) and bool(
+      TOOL_SCHEMA.search(str(exc))
   )
 
 
@@ -153,11 +168,9 @@ async def stream(
     messages: list[dict[str, Any]],
     tool_choice: str,
     max_tokens: int,
-    on_text: Callable[[str], None] | None,
 ) -> Any:
   """Streams one Messages call and returns the final message."""
   extra = {} if tool_choice == "auto" else {"tool_choice": {"type": tool_choice}}
-  text = ""
   async with client.messages.stream(
       model=MODEL,
       max_tokens=max_tokens,
@@ -168,10 +181,6 @@ async def stream(
       output_config={"effort": EFFORT},
       **extra,
   ) as s:
-    async for event in s:
-      if on_text and event.type == "text":
-        text += event.text
-        on_text(text)
     message = await s.get_final_message()
   if message.stop_reason is None:
     raise StreamCut("the stream ended without a stop reason")
@@ -184,20 +193,19 @@ async def call(
     label: str,
     *,
     reserve: float,
-    on_text: Callable[[str], None] | None = None,
     **request: Any,
 ) -> Any:
   """Streams one call, retrying transient failures until `reserve` seconds are left.
 
   A partial reply is never returned: a dropped or failed stream is discarded
-  and the call is sent again after a backoff.
+  and the call is sent again after a backoff, until the next wait would pass
+  `reserve`.
 
   Args:
     session: The task's `taskbridge.Session` (for the clock, logs and usage).
     totals: Running token totals of the task.
     label: Name of the calling role, for the log.
     reserve: Seconds before the task deadline at which the call is abandoned.
-    on_text: Called with the answer text streamed so far.
     **request: `system`, `tools`, `messages`, `tool_choice`, `max_tokens`.
 
   Returns:
@@ -215,16 +223,15 @@ async def call(
     if timeout is not None and timeout <= 1:
       raise OutOfTime("no time left for a model call")
     try:
-      message = await asyncio.wait_for(
-          stream(on_text=on_text, **request), timeout
-      )
+      message = await asyncio.wait_for(stream(**request), timeout)
     except asyncio.TimeoutError:
       raise CutOff() from None
     except (anthropic.APIError, httpx2.HTTPError, StreamCut) as exc:
       if not retryable(exc):
         await log(session, f"{label}: model call failed: {str(exc)[:1000]}")
         raise
-      wait = next(waits, None)
+      left = session.time_left()
+      wait = next(waits, None if left is None else RETRY_WAITS[-1])
       if wait is None:
         raise
       wait += random.uniform(0, wait / 4)
@@ -233,7 +240,6 @@ async def call(
         wait = max(wait, min(float(after.get("retry-after", 0)), 300))
       except ValueError:
         pass
-      left = session.time_left()
       if left is not None and left - wait < reserve:
         raise OutOfTime(str(exc)[:300]) from exc
       await log(
