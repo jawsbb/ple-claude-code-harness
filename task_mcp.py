@@ -102,7 +102,7 @@ def input_schema(tool: dict[str, Any]) -> dict[str, Any]:
   schema = {
       k: v for k, v in (tool.get("inputSchema") or {}).items() if k != "$schema"
   }
-  return schema if schema.get("type") == "object" else {"type": "object", **schema}
+  return {**schema, "type": "object"}
 
 
 def direct_ok(schema: dict[str, Any]) -> bool:

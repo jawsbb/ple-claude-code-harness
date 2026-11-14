@@ -248,10 +248,14 @@ class Agent:
   async def wrap_up(self, head: str, last: bool) -> str:
     """Asks for the answer without tools, within the step's wrap-up time."""
     left = self.session.time_left()
-    budget = left - 5 if last else min(WRAP_UP_SEC, max(30, left / 5))
+    if left is None:
+      reserve = 0.0
+    else:
+      reserve = 5.0 if last else left - min(WRAP_UP_SEC, max(30, left / 5))
+    await model.log(self.session, f"{self.name}: wrap-up")
     self.add_user(WRAP_UP)
     try:
-      reply = await self.call(reserve=left - budget, tool_choice="none")
+      reply = await self.call(reserve=reserve, tool_choice="none")
     except (model.CutOff, model.OutOfTime, anthropic.APIError, model.StreamCut) as exc:
       await model.log(self.session, f"{self.name}: wrap-up failed: {type(exc).__name__}")
       return head
