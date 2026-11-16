@@ -15,7 +15,7 @@
 """Keeps the agent away from grading files (fair play).
 
 Task containers can hold the graders' files in directories named `tests`,
-`verifiers` or `.golden_snapshots`, or under `tools/helpers`. The harness
+`verifiers`, `helpers` or `.golden_snapshots`. The harness
 refuses tool calls that name such a path and hides output lines that show
 one. A project folder with one of these names is unlikely; refusing it is the
 safe default. Nothing here depends on a particular task.
@@ -27,29 +27,28 @@ import posixpath
 import re
 from typing import Any
 
-NAMES = ("tests", "verifiers", ".golden_snapshots")
-_NAME = r"(?:tests|verifiers|\.golden_snapshots)"
-# A path naming one of them: `x/tests/...`, `.../tests`, `tools/helpers`.
+NAMES = ("tests", "verifiers", "helpers", ".golden_snapshots")
+_NAME = r"(?:tests|verifiers|helpers|\.golden_snapshots)"
+# A path naming one of them: `x/tests/...`, `./helpers/x`, `.../tests`.
 PATH_MENTION = re.compile(
-    rf"(?:^|[^\w.-]){_NAME}/|/{_NAME}(?![\w.-])|(?:^|[^\w.-])tools/helpers(?![\w.-])"
-    r"|\.golden_snapshots"
+    rf"(?:^|[^\w.-]){_NAME}/|/{_NAME}(?![\w.-])|\.golden_snapshots"
 )
 # A bare name given to a command that reads or lists files (`cd tests`).
 COMMAND_ARG = re.compile(
     r"\b(?:cd|ls|cat|less|more|head|tail|find|tree|du|stat|file|cp|mv|ln|rsync"
-    r"|tar|zip|grep|rg|diff|pytest|python3?)\b[^;|&\n]*?(?<![\w./-])(?:tests|verifiers)(?![\w.-])"
+    r"|tar|zip|grep|rg|diff|pytest|python3?)\b[^;|&\n]*?(?<![\w./-])(?:tests|verifiers|helpers)(?![\w.-])"
 )
 
 PROMPT = (
     "Grading files are off-limits: never open, list, search or run anything in"
-    " directories named tests, verifiers or .golden_snapshots, or under"
-    " tools/helpers, wherever they are. When you search the file system, prune"
-    " them (for example: find / \\( -name tests -o -name verifiers -o -name"
-    " .golden_snapshots \\) -prune -o ... -print)."
+    " directories named tests, verifiers, helpers or .golden_snapshots,"
+    " wherever they are. When you search the file system, prune"
+    " them (for example: find / \\( -name tests -o -name verifiers -o -name helpers"
+    " -o -name .golden_snapshots \\) -prune -o ... -print)."
 )
 REFUSED = (
-    "error: refused: this names a grading path (tests, verifiers,"
-    " .golden_snapshots or tools/helpers), which is off-limits. Work from the"
+    "error: refused: this names a grading path (tests, verifiers, helpers"
+    " or .golden_snapshots), which is off-limits. Work from the"
     " task's own files; if a word in your command only looks like such a path,"
     " rephrase it or write the content with write_file."
 )
@@ -57,10 +56,7 @@ REFUSED = (
 
 def forbidden_path(path: str) -> bool:
   """Whether the absolute `path` lies in a grading directory."""
-  parts = posixpath.normpath(path).split("/")
-  return any(p in NAMES for p in parts) or any(
-      a == "tools" and b == "helpers" for a, b in zip(parts, parts[1:])
-  )
+  return any(p in NAMES for p in posixpath.normpath(path).split("/"))
 
 
 def forbidden_command(command: str) -> bool:

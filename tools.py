@@ -230,7 +230,7 @@ class Toolbox:
     out = []
     for part in parts:
       if isinstance(part, str):
-        out.append(text_block(clip(part)))
+        out.append(text_block(clip(guard.hide(part))))
         continue
       shown = await self.picture(part[1])
       if shown:

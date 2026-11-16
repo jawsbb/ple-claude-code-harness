@@ -217,7 +217,7 @@ async def solve(session: taskbridge.Session) -> str:
             return run.answer
           if run.replies:
             started = True
-          elif not started and not run.limited:
+          elif not started and not run.limited and errors >= MAX_ERROR_RESUMES:
             raise RuntimeError(f"claude ended before the model answered: {run.result}")
           if stopped:
             break
