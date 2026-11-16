@@ -36,6 +36,7 @@ import sys
 from typing import Any, Callable
 
 import taskbridge
+from task_mcp import HARNESS_SERVER
 
 HERE = pathlib.Path(__file__).resolve().parent
 # npm ci, from package-lock.json
@@ -94,7 +95,7 @@ def environment(config_dir: str) -> dict[str, str]:
   # the harness's MCP server listens on 127.0.0.1, past the egress proxy
   local = "127.0.0.1,localhost"
   env["NO_PROXY"] = env["no_proxy"] = f"{local},{env['NO_PROXY']}" if env.get("NO_PROXY") else local
-  if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+  if subscription():
     env["CLAUDE_CODE_OAUTH_TOKEN"] = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
   else:
     for name in ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"):
@@ -115,7 +116,7 @@ def argv(mcp_config: str, note: str, session_id: str, resume: bool, prompt: str 
       # no built-in tool: they would act on the serve container
       "--tools", "",
       "--mcp-config", mcp_config, "--strict-mcp-config",
-      "--allowedTools", "mcp__task", "--permission-mode", "dontAsk",
+      "--allowedTools", f"mcp__{HARNESS_SERVER}", "--permission-mode", "dontAsk",
       "--setting-sources", "", "--disable-slash-commands",
       "--append-system-prompt", note,
   ]
@@ -157,6 +158,8 @@ class Run:
     return ""
 
   async def on_line(self, line: bytes) -> None:
+    if line.startswith(b'{"type":"user"'):
+      return  # tool results, images included: nothing to read there
     try:
       event = json.loads(line)
     except ValueError:

@@ -17,8 +17,8 @@
 
 Ported from the kit's `custom-openai` sample (bash timeout, edit_file, output
 clipping) with image viewing from `agy-gemini`/`pi-opus`: `read_file` and MCP
-tools return pictures as image blocks, downscaled in the serve container so
-Claude accepts them. Calls naming a grading path are refused (`guard.py`).
+tools return pictures as image content, downscaled in the serve container so
+Claude accepts them. Results are MCP content (`mcp_server.py` serves them). Calls naming a grading path are refused (`guard.py`).
 """
 
 from __future__ import annotations
@@ -104,7 +104,6 @@ BUILTIN = [
         replace_all={"type": "boolean"},
     ),
 ]
-READ_ONLY = ("bash", "read_file")
 
 
 def clip(text: str, limit: int = RESULT_CHARS) -> str:
@@ -160,10 +159,7 @@ def _picture(data: bytes) -> tuple[str, bytes, str]:
 
 
 def image_block(media: str, data: bytes) -> dict[str, Any]:
-  return {
-      "type": "image",
-      "source": {"type": "base64", "media_type": media, "data": base64.b64encode(data).decode()},
-  }
+  return {"type": "image", "data": base64.b64encode(data).decode(), "mimeType": media}
 
 
 def text_block(text: str) -> dict[str, Any]:
@@ -186,10 +182,9 @@ class Toolbox:
     text = f"The work stopped before a final summary was written.\n\nFiles written:\n{files}"
     return text + (f"\n\nLatest notes on the work:\n{notes}" if notes else "")
 
-  def specs(self, read_only: bool) -> list[dict[str, Any]]:
-    """Tool definitions for a role; fixed for the whole conversation."""
-    builtin = [t for t in BUILTIN if not read_only or t["name"] in READ_ONLY]
-    return builtin + self.mcp.specs
+  def specs(self) -> list[dict[str, Any]]:
+    """Tool definitions; fixed for the whole task."""
+    return BUILTIN + self.mcp.specs
 
   def path(self, path: str) -> str:
     return path if path.startswith("/") else posixpath.join(self.session.workdir, path)

@@ -32,9 +32,10 @@ import taskbridge
 
 # MCP tools are offered directly up to this many characters of JSON in all
 DIRECT_MCP_CHARS = 40_000
-# Claude Code calls a tool of the harness's MCP server mcp__task__<name>, and
-# the API takes tool names of 64 characters at most.
-NAME_LIMIT = 64 - len("mcp__task__")
+# The harness's MCP server (mcp_server.py), whose tools Claude Code calls
+# mcp__<server>__<tool>; the API takes tool names of 64 characters at most.
+HARNESS_SERVER = "task"
+NAME_LIMIT = 64 - len(f"mcp__{HARNESS_SERVER}__")
 DIRECT_MCP_TOOLS = 64
 FIND_RESULTS = 8
 FIND_CHARS = 30_000
@@ -204,20 +205,16 @@ class MCPTools:
     ):
       self.direct, self.specs, self.prompt = True, direct, MCP_DIRECT
     else:
-      self.use_catalog()
+      servers: dict[str, list[str]] = {}
+      for name, (server, _) in self.tools.items():
+        servers.setdefault(server.name, []).append(name)
+      self.specs = FIND_TOOLS
+      self.prompt = MCP_CATALOG.format(
+          catalog="\n".join(f"{s}: {', '.join(n)}" for s, n in servers.items())
+      )
     await log(
         f"MCP: {len(self.tools)} tools offered"
         f" {'directly' if self.direct else 'through mcp_find/mcp_call'}"
-    )
-
-  def use_catalog(self) -> None:
-    """Offers the tools through mcp_find/mcp_call, their names listed in the prompt."""
-    servers: dict[str, list[str]] = {}
-    for name, (server, _) in self.tools.items():
-      servers.setdefault(server.name, []).append(name)
-    self.direct, self.specs = False, FIND_TOOLS
-    self.prompt = MCP_CATALOG.format(
-        catalog="\n".join(f"{s}: {', '.join(n)}" for s, n in servers.items())
     )
 
   def handles(self, name: str) -> bool:

@@ -113,11 +113,11 @@ class Clock:
     return time.monotonic() - self.start - self.paused
 
   def left(self) -> float | None:
-    times = [self.session.time_left()]
-    if self.cap:
-      times.append(self.cap - self.active())
-    times = [t for t in times if t is not None]
-    return min(times) if times else None
+    left = self.session.time_left()
+    if not self.cap:
+      return left
+    capped = self.cap - self.active()
+    return capped if left is None else min(left, capped)
 
   async def pause(self, seconds: float, why: str) -> None:
     """Waits `seconds` without counting them as active time, logging now and then."""
@@ -144,8 +144,7 @@ async def announce(session: taskbridge.Session, text: str) -> None:
 
 
 def cap_from_env() -> float | None:
-  value = os.environ.get("MAX_TASK_SEC", "")
-  return float(value) if value.strip() else None
+  return taskbridge.positive_int(os.environ.get("MAX_TASK_SEC"), 0) or None
 
 
 async def solve(session: taskbridge.Session) -> str:
@@ -182,36 +181,38 @@ async def solve(session: taskbridge.Session) -> str:
       mcp.write_text(json.dumps(server.config(claude_cli.TOOL_TIMEOUT_MS)))
       env = claude_cli.environment(str(root / "config"))
 
-      async def cli(run: claude_cli.Run, sid: str, resume: bool, prompt: str | None, until: float) -> bool:
-        """Runs the CLI until it exits or `until` seconds are left; True if stopped for time."""
-        argv = claude_cli.argv(str(mcp), note, sid, resume, prompt)
-        log(f"claude: {'resume' if resume else 'start'} session {sid}")
-        left = clock.left()
-        job = taskbridge.run_process(
-            argv, session, env=env, cwd=str(root / "work"),
-            stdin=None if resume else session.instruction.encode(),
-            on_line=run.on_line, stop_before_sec=until, log_prefix="claude: ",
-        )
-        try:
-          done = await asyncio.wait_for(job, None if left is None else max(0.0, left - until))
-        except asyncio.TimeoutError:
-          await announce(session, "claude: stopped for time")
-          return True
-        await run.flush()
-        log(f"claude: exited with {done.code}{' (stopped)' if done.stopped else ''}")
-        return done.stopped
-
       sid, started, errors, notes = str(uuid.uuid4()), False, 0, ""
       prompt: str | None = None
+
+      async def cli(resume: bool, prompt: str | None, until: float) -> tuple[claude_cli.Run, bool]:
+        """Runs the CLI until it exits or `until` seconds are left (then it is stopped: True)."""
+        nonlocal notes
+        run = claude_cli.Run(session, totals, toolbox.report)
+        log(f"claude: {'resume' if resume else 'start'} session {sid}")
+        left = clock.left()
+        # this timer stops the CLI (the cap counts too), not run_process's own
+        job = taskbridge.run_process(
+            claude_cli.argv(str(mcp), note, sid, resume, prompt), session, env=env,
+            cwd=str(root / "work"), stdin=None if resume else session.instruction.encode(),
+            on_line=run.on_line, stop_before_sec=0, log_prefix="claude: ",
+        )
+        stopped = False
+        try:
+          done = await asyncio.wait_for(job, None if left is None else max(0.0, left - until))
+          log(f"claude: exited with {done.code}")
+        except asyncio.TimeoutError:
+          await announce(session, "claude: stopped for time")
+          stopped = True
+        await run.flush()
+        notes = run.notes or notes
+        return run, stopped
 
       def final() -> str:
         return toolbox.report(notes)
 
       try:
         while True:
-          run = claude_cli.Run(session, totals, toolbox.report)
-          stopped = await cli(run, sid, started, prompt, stop)
-          notes = run.notes or notes
+          run, stopped = await cli(started, prompt, stop)
           if run.answer:
             return run.answer
           if run.replies:
@@ -240,9 +241,7 @@ async def solve(session: taskbridge.Session) -> str:
             sid, prompt = str(uuid.uuid4()), None  # no conversation to resume yet
         left = clock.left()
         if started and left is not None and left - SUMMARY_STOP_SEC >= SUMMARY_MIN_SEC:
-          run = claude_cli.Run(session, totals, toolbox.report)
-          await cli(run, sid, True, SUMMARY, SUMMARY_STOP_SEC)
-          notes = run.notes or notes
+          run, _ = await cli(True, SUMMARY, SUMMARY_STOP_SEC)
           if run.answer:
             return run.answer
         return final()

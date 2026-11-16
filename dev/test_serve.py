@@ -174,7 +174,7 @@ class MCPServerTest(unittest.TestCase):
         session = FakeSession(tmp, 600)
         async with TaskMCPServer(Toolbox(session), lambda: "[note]") as server:
           def post(body):
-            req = urllib.request.Request(server.url, json.dumps(body).encode(), {
+            req = urllib.request.Request(server.endpoint, json.dumps(body).encode(), {
                 "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req) as r:
               return r.status, r.read()

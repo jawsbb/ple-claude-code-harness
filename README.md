@@ -14,7 +14,7 @@ container; every tool it has acts in the task container.
 | `task_mcp.py` | The task's own MCP tools: direct tools or `mcp_find`/`mcp_call` |
 | `guard.py` | Fair play: refuses tool calls on grading paths, hides them in listings |
 | `taskbridge.py` | The kit's protocol library, unchanged |
-| `dev/` | Offline tests (`test_serve.py`, fake CLI) and a cheap local smoke run (`smoke_local.py`); not used by the harness |
+| `dev/` | Offline tests (`test_serve.py`, fake CLI), a cheap local smoke run (`smoke_local.py`) and a one-task fake evaluator for a hand-started server (`fake_evaluator.py`); not used by the harness |
 
 ## How the CLI runs
 
@@ -93,6 +93,9 @@ uv run python eval/run.py --url ws://127.0.0.1:8765 --name ple-harness-cc \
   --model anthropic/claude-opus-5-5 --tasks <id> --env-file ../judge.env
 docker logs -f ple-cc                          # serve.log: tool calls, usage, pauses
 ```
+
+To check such a server without a dev task: `python dev/fake_evaluator.py ws://127.0.0.1:8765`
+(one small task, run in a temporary directory on the host).
 
 Add `-e MAX_TASK_SEC=<s>` to cap active time. This container is not behind the
 kit's egress proxy; the CLI settings above keep it to the model host. A
