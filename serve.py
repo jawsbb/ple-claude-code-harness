@@ -1,4 +1,3 @@
-# Copyright 2026 Google LLC
 # Copyright 2026 ple-harness authors
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,166 +12,243 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Plan-work-verify harness on Claude through the Anthropic Messages API.
+"""Runs the official Claude Code CLI on a task, its tools acting in the task container.
 
-Roles and time budget come from the kit's `plan-verify` sample:
+Per task: connect the task's MCP servers, start the local MCP server
+(`mcp_server.py`) that serves the task-container tools, then run
+`claude -p` (`claude_cli.py`) with the task on stdin until it answers. A run
+that ends without an answer is resumed (`--resume`, same session): after a
+subscription usage limit, once the limit resets (dev runs only); after an
+error, a few times. Near the deadline the CLI is stopped and, if it has not
+answered, resumed once to write the final message. The task always ends with
+`done` and a final message once the model has produced output.
 
-1. The planner inspects the task's files and writes a plan describing each
-   deliverable, its path and format, and how to verify it.
-2. The worker executes the task using the plan; its answer becomes the final
-   message.
-3. The verifier starts with a fresh conversation containing only the task, the
-   plan, and the worker's summary. It inspects the deliverables and replies
-   `PASS` or lists specific gaps, which are sent back to the worker for up to
-   `MAX_FIX_ROUNDS` rounds while sufficient time remains.
-
-The planner and verifier get `bash`, `read_file` and the task's MCP tools, and
-are told not to change anything. The agent loop is in `agent.py`, the model
-call in `model.py`, the tools in `tools.py` and `task_mcp.py`, the fair-play
-guard on grading paths in `guard.py`. A role never raises a model failure, so
-the task always ends with `done` and a final message.
+`MAX_TASK_SEC` (optional, for development) caps the active time of a task:
+time spent waiting for a usage limit to reset does not count.
 """
 
 from __future__ import annotations
 
-import sys
+import asyncio
+import json
+import os
+import pathlib
+import tempfile
+import time
+import uuid
 
+import claude_cli
 import guard
-import model
 import taskbridge
-from agent import WRAP_UP_SEC, Agent
+from claude_cli import log
+from mcp_server import TaskMCPServer
 from tools import Toolbox
 
-# the planner wraps up once it has used this share of the task's time
-PLAN_SHARE = 0.1
-# the worker wraps up when this share is left, to keep time for checking and
-# fixing
-CHECK_SHARE = 0.25
-# a check or a fix round starts only with this long to work before its own
-# wrap-up
-MIN_STEP_SEC = 120
-MAX_FIX_ROUNDS = 2
+# seconds left at which tool results tell Claude to finish, and at which the CLI
+# is stopped (each at most this share of a short task)
+WRAP_UP_SEC, WRAP_UP_SHARE = 900, 0.25
+STOP_SEC, STOP_SHARE = 300, 0.1
+# the run that only writes the final message needs this long, and is stopped
+# this long before the deadline
+SUMMARY_MIN_SEC, SUMMARY_STOP_SEC = 120, 30
+# after a usage limit: resume this long after the announced reset, poll this
+# often when no reset time is known, and resume only with this much work time
+# left
+RESET_MARGIN_SEC, POLL_SEC, MIN_WORK_SEC = 60, 900, 600
+HEARTBEAT_SEC = 600
+# resumes after runs that ended in an error (not a usage limit)
+MAX_ERROR_RESUMES, ERROR_WAIT_SEC = 3, 30
 
-CONTAINER = """Your tools act in a Linux container with no internet access; bash starts in {workdir}. read_file \
-shows images, so you can look at drawings and pictures (convert other formats to PNG first if needed). \
-{time}
-
-""" + guard.PROMPT
-
-PLANNER = """You plan an engineering task that another engineer will carry out. Inspect the task's files and tools, \
-but do not create or change any file or any data held by the task's tools. Then reply with the plan: each \
-deliverable with its exact path and format, what it must contain, the data and method to use, and how to check it.
-
-""" + CONTAINER
-
-WORKER = """You are an expert engineer working on a task. A plan for the task follows it; use it, and correct it \
-where the files show it is wrong.
+NOTE = """You are an expert engineer working on a task in a Linux container with no internet access. Your tools \
+are the `task` MCP tools: `bash` runs a command in the container (each call is a new shell in {workdir}; only \
+files persist), `read_file`, `write_file` and `edit_file` work on the container's files, and `read_file` shows \
+images (PNG, JPEG, GIF, WEBP, ...) so you can look at drawings; render other formats such as PDF pages to PNG \
+first. Paths that Claude Code itself mentions (for example under ~/.claude or tool-results) are not in the \
+container; always work with the container's own paths.
 
 How to work:
-- Read the whole task, then look at the files you were given before choosing an approach.
-- Compute numbers with code rather than by hand, and check units.
-- Write each deliverable exactly where, under the name and in the format the task asks for. Write it early, then \
-improve it. Produce office and binary formats (docx, xlsx, pdf, ...) with code so they are real files of that format.
+- Read the whole instruction first, then every file it points to. If the instruction and a brief in the \
+workspace (such as task.md) disagree, the instruction wins.
+- When the task asks for a register of requirements or constraints, build it as you go: one requirement per row, \
+citing the governing, current document and clause (not a superseded or out-of-scope one).
+- Write a first complete version of every deliverable early, at the exact path, file name and format asked for, \
+then improve it. A missing file scores nothing; the last version on disk is graded.
+- Compute numbers with Python scripts in the container, not by hand; check units; do not round intermediate values.
+- Follow every format rule of the task exactly (file types, sheet, column and section names, values or formulas, \
+layers, no placeholders). Produce office and binary formats (docx, xlsx, pdf, ...) with code so they are real \
+files of that format.
+- The task's world has its own date: use the dates the task and its files give, never the real clock or the \
+system date.
+- Nobody answers questions during the task: decide, state your assumption, and go on.
 - Before you finish, open every deliverable again and check that it is complete and readable.
+- End with a reply that calls no tool: your final message, graded together with your files. Say precisely what \
+you delivered, where each file is, the key results and numbers, and the assumptions you made.
+{time}
+""" + guard.PROMPT
 
-When you are done, reply without calling a tool: a short summary of each deliverable, where it is, and the key \
-results. That answer is graded together with your files.
+TIME = "\nYou have about {minutes} minutes in all; the time left is shown after each tool result.\n"
+NEARLY_UP = (
+    " Time is nearly up: start nothing new, make sure every deliverable is complete and saved,"
+    " then reply with your final message."
+)
+CONTINUE = (
+    "Your work was interrupted ({why}) and can go on now. Continue the task where you stopped;"
+    " check the state of your files first if you are unsure."
+)
+SUMMARY = (
+    "Time is up: do not call any more tools. Reply now with your final message: what you"
+    " delivered, where each file is, the key results and numbers, the assumptions you made,"
+    " and anything left unfinished."
+)
 
-""" + CONTAINER
 
-VERIFIER = """You check an engineer's work on a task. You get the task, the plan, and the engineer's summary of what \
-was delivered. Open every deliverable with your tools and check it against the task: the path, the format, every \
-part the task asks for, and the key numbers, recomputed. Do not create or change any file or any data held by the \
-task's tools. If everything holds, reply with the single word PASS and nothing else. Otherwise reply with a numbered \
-list of the gaps, each specific enough to fix.
+class Clock:
+  """Time left for the task: its deadline and the optional active-time cap."""
 
-""" + CONTAINER
+  def __init__(self, session: taskbridge.Session, cap: float | None):
+    self.session, self.cap = session, cap
+    self.start, self.paused = time.monotonic(), 0.0
+
+  def active(self) -> float:
+    return time.monotonic() - self.start - self.paused
+
+  def left(self) -> float | None:
+    times = [self.session.time_left()]
+    if self.cap:
+      times.append(self.cap - self.active())
+    times = [t for t in times if t is not None]
+    return min(times) if times else None
+
+  async def pause(self, seconds: float, why: str) -> None:
+    """Waits `seconds` without counting them as active time, logging now and then."""
+    begun = time.monotonic()
+    until = time.time() + seconds
+    await announce(self.session, f"paused for {why} until {stamp(until)} ({seconds / 60:.0f} min)")
+    try:
+      while (rest := until - time.time()) > 0:
+        await asyncio.sleep(min(rest, HEARTBEAT_SEC))
+        if until - time.time() > 0:
+          await announce(self.session, f"still paused, resuming at {stamp(until)}")
+    finally:
+      self.paused += time.monotonic() - begun
+    await announce(self.session, f"pause over after {(time.monotonic() - begun) / 60:.0f} min")
+
+
+def stamp(epoch: float) -> str:
+  return time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime(epoch))
+
+
+async def announce(session: taskbridge.Session, text: str) -> None:
+  log(text)
+  await session.log(text)
+
+
+def cap_from_env() -> float | None:
+  value = os.environ.get("MAX_TASK_SEC", "")
+  return float(value) if value.strip() else None
 
 
 async def solve(session: taskbridge.Session) -> str:
-  """Runs the planner, worker and verifier on `session`; returns the final message."""
-  print(
-      f"task: workdir {session.workdir}, model {model.MODEL}, effort"
-      f" {model.EFFORT}, {len(session.mcp_servers)} MCP server(s),"
-      f" {session.time_left()} s",
-      file=sys.stderr,
-      flush=True,
-  )
-  totals = model.Totals()
+  clock = Clock(session, cap_from_env())
+  total = clock.left()
+  wrap_up = 0 if total is None else min(WRAP_UP_SEC, total * WRAP_UP_SHARE)
+  stop = 0 if total is None else min(STOP_SEC, total * STOP_SHARE)
+  log(f"task: workdir {session.workdir}, model {claude_cli.MODEL}, effort {claude_cli.EFFORT},"
+      f" {'subscription' if claude_cli.subscription() else 'API key'}, {len(session.mcp_servers)}"
+      f" MCP server(s), deadline {session.time_left()} s, cap {clock.cap} s")
   toolbox = Toolbox(session)
-  try:
-    await toolbox.mcp.connect(lambda text: model.log(session, text))
-    return await roles(session, toolbox, totals)
-  finally:
-    print(f"task tokens: {totals}", file=sys.stderr, flush=True)
+  await toolbox.mcp.connect(lambda text: announce(session, text))
 
+  def time_note() -> str:
+    left = clock.left()
+    if left is None:
+      return ""
+    note = f"[about {max(0, int((left - stop) // 60))} minutes left]"
+    return note + NEARLY_UP if left <= wrap_up else note
 
-async def roles(session: taskbridge.Session, toolbox: Toolbox, totals: model.Totals) -> str:
-  total = session.time_left()
+  def bash_cap() -> float | None:
+    left = clock.left()
+    return None if left is None else max(1.0, left - stop)
 
-  def until(share: float) -> float:
-    """Seconds left on the task clock when `share` of its time remains."""
-    return 0 if total is None else total * share
+  minutes = "" if total is None else TIME.format(minutes=int((total - stop) // 60))
+  note = NOTE.format(workdir=session.workdir, time=minutes) + toolbox.mcp.prompt
+  totals: dict[str, int] = {}
+  home = os.environ.get("HOME") or None
+  with tempfile.TemporaryDirectory(prefix="claude-", dir=home, ignore_cleanup_errors=True) as scratch:
+    root = pathlib.Path(scratch)
+    (root / "work").mkdir()
+    async with TaskMCPServer(toolbox, time_note, bash_cap) as server:
+      mcp = root / "mcp.json"
+      mcp.write_text(json.dumps(server.config(claude_cli.TOOL_TIMEOUT_MS)))
+      env = claude_cli.environment(str(root / "config"))
 
-  def time_for(wrap_up: float) -> bool:
-    """Whether a step can work `MIN_STEP_SEC` before its wrap-up."""
-    left = session.time_left()
-    return left is None or left - wrap_up >= MIN_STEP_SEC
+      async def cli(run: claude_cli.Run, sid: str, resume: bool, prompt: str | None, until: float) -> bool:
+        """Runs the CLI until it exits or `until` seconds are left; True if stopped for time."""
+        argv = claude_cli.argv(str(mcp), note, sid, resume, prompt)
+        log(f"claude: {'resume' if resume else 'start'} session {sid}")
+        left = clock.left()
+        job = taskbridge.run_process(
+            argv, session, env=env, cwd=str(root / "work"),
+            stdin=None if resume else session.instruction.encode(),
+            on_line=run.on_line, stop_before_sec=until, log_prefix="claude: ",
+        )
+        try:
+          done = await asyncio.wait_for(job, None if left is None else max(0.0, left - until))
+        except asyncio.TimeoutError:
+          await announce(session, "claude: stopped for time")
+          return True
+        await run.flush()
+        log(f"claude: exited with {done.code}{' (stopped)' if done.stopped else ''}")
+        return done.stopped
 
-  def agent(name, system, read_only, prompt, wrap_up, final=False):
-    left = session.time_left()
-    time = (
-        ""
-        if left is None
-        else f"You have about {int((left - wrap_up) // 60)} minutes for this step; the time left is shown"
-        " after your tool results."
-    )
-    return Agent(
-        session,
-        toolbox,
-        totals,
-        name,
-        system.format(workdir=session.workdir, time=time),
-        read_only,
-        prompt,
-        final,
-    )
+      sid, started, errors, notes = str(uuid.uuid4()), False, 0, ""
+      prompt: str | None = None
 
-  task = session.instruction
-  planner = agent("planner", PLANNER, True, task, until(1 - PLAN_SHARE))
-  plan = await planner.run(until(1 - PLAN_SHARE))
-  await model.log(session, f"plan: {plan[:1000]}")
-  worker = agent(
-      "worker",
-      WORKER,
-      False,
-      f"{task}\n\n## Plan\n{plan or '(no plan)'}",
-      until(CHECK_SHARE),
-      final=True,
-  )
-  summary = await worker.run(until(CHECK_SHARE))
-  if not summary:  # no answer came: report the files written and the notes
-    summary = session.final_message = worker.fallback()
-  for _ in range(MAX_FIX_ROUNDS):
-    if not time_for(until(CHECK_SHARE / 2)):
-      break
-    review = (
-        f"## Task\n{task}\n\n## Plan\n{plan}\n\n## The engineer's"
-        f" summary\n{summary}"
-    )
-    verifier = agent("verifier", VERIFIER, True, review, until(CHECK_SHARE / 2))
-    verdict = await verifier.run(until(CHECK_SHARE / 2))
-    await model.log(session, f"verifier: {verdict[:1000]}")
-    # PASS alone in any letter case (Markdown emphasis and a full stop aside),
-    # or an empty reply (also a verifier the model failed), names no gaps
-    if verdict.strip("*_. \r\n\t").upper() in ("", "PASS") or not time_for(WRAP_UP_SEC):
-      break
-    worker.add_user(
-        "A reviewer checked your files and found these"
-        f" gaps:\n{verdict}\n\nFix them, then reply with your updated summary."
-    )
-    summary = await worker.run(WRAP_UP_SEC, last=True) or summary
-  return summary
+      def final() -> str:
+        return toolbox.report(notes)
+
+      try:
+        while True:
+          run = claude_cli.Run(session, totals, toolbox.report)
+          stopped = await cli(run, sid, started, prompt, stop)
+          notes = run.notes or notes
+          if run.answer:
+            return run.answer
+          if run.replies:
+            started = True
+          elif not started and not run.limited:
+            raise RuntimeError(f"claude ended before the model answered: {run.result}")
+          if stopped:
+            break
+          if run.limited:
+            wait = POLL_SEC if run.resets_at is None else run.resets_at - time.time() + RESET_MARGIN_SEC
+            deadline = session.time_left()
+            if deadline is not None and wait > deadline - stop - MIN_WORK_SEC:
+              await announce(session, "usage limit: the reset comes too late for this task; finishing")
+              return final()
+            why = "the usage limit" + ("" if run.resets_at else " (reset time unknown, polling)")
+            await clock.pause(max(0.0, wait), why)
+            prompt = CONTINUE.format(why="a usage limit")
+          else:
+            errors += 1
+            left = clock.left()
+            if errors > MAX_ERROR_RESUMES or (left is not None and left - stop < MIN_WORK_SEC):
+              return final()
+            await asyncio.sleep(ERROR_WAIT_SEC)
+            prompt = CONTINUE.format(why="an error")
+          if not started:
+            sid, prompt = str(uuid.uuid4()), None  # no conversation to resume yet
+        left = clock.left()
+        if started and left is not None and left - SUMMARY_STOP_SEC >= SUMMARY_MIN_SEC:
+          run = claude_cli.Run(session, totals, toolbox.report)
+          await cli(run, sid, True, SUMMARY, SUMMARY_STOP_SEC)
+          notes = run.notes or notes
+          if run.answer:
+            return run.answer
+        return final()
+      finally:
+        log(f"task tokens: {totals}, tool calls {server.calls}, active {clock.active():.0f} s,"
+            f" paused {clock.paused:.0f} s")
 
 
 if __name__ == "__main__":

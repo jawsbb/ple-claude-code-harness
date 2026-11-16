@@ -32,6 +32,9 @@ import taskbridge
 
 # MCP tools are offered directly up to this many characters of JSON in all
 DIRECT_MCP_CHARS = 40_000
+# Claude Code calls a tool of the harness's MCP server mcp__task__<name>, and
+# the API takes tool names of 64 characters at most.
+NAME_LIMIT = 64 - len("mcp__task__")
 DIRECT_MCP_TOOLS = 64
 FIND_RESULTS = 8
 FIND_CHARS = 30_000
@@ -90,11 +93,11 @@ FIND_TOOLS = [
 
 
 def unique_name(name: str, taken: Any) -> str:
-  """Cuts `name` to 64 characters and appends `_2`, `_3`, ... if it is taken."""
-  candidate, n = name[:64], 1
+  """Cuts `name` to `NAME_LIMIT` characters and appends `_2`, `_3`, ... if it is taken."""
+  candidate, n = name[:NAME_LIMIT], 1
   while candidate in taken:
     n += 1
-    candidate = f"{name[:63 - len(str(n))]}_{n}"
+    candidate = f"{name[:NAME_LIMIT - 1 - len(str(n))]}_{n}"
   return candidate
 
 

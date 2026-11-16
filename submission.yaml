@@ -15,9 +15,11 @@
 name: ple-harness
 model_api: anthropic/claude-opus-5-5
 install: >-
-  uv venv --python 3.12 /opt/harness/venv
+  npm ci --prefix {src} --no-fund --no-audit
+  && {src}/node_modules/.bin/claude --version
+  && uv venv --python 3.12 /opt/harness/venv
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
-  # reasoning effort: low, medium, high, xhigh or max
+  # Claude Code's reasoning effort: low, medium, high, xhigh or max
   EFFORT: "max"
