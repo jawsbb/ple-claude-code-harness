@@ -80,6 +80,11 @@ files of that format.
 - The task's world has its own date: use the dates the task and its files give, never the real clock or the \
 system date.
 - Nobody answers questions during the task: decide, state your assumption, and go on.
+- Answer the question as the record stands on the task's date. If a precondition is not met on the record, \
+the answer is no, not yet or hold, followed by what must happen first; never "yes, if ...". When every \
+precondition is met, say so plainly. A decision must keep in place any later hold point that depends on it.
+- For every date, value or verdict you derive, state the rule that produces it and its source (document and \
+clause or section).
 - Before you finish, open every deliverable again and check that it is complete and readable.
 - End with a reply that calls no tool: your final message, graded together with your files. Say precisely what \
 you delivered, where each file is, the key results and numbers, and the assumptions you made.
