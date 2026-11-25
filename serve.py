@@ -23,7 +23,7 @@ error, a few times. Near the deadline the CLI is stopped and, if it has not
 answered, resumed once to write the final message. The task always ends with
 `done` and a final message once the model has produced output.
 
-`MAX_TASK_SEC` (optional, for development) caps the active time of a task:
+`MAX_TASK_SEC` (set in `submission.yaml`) caps the active time of a task:
 time spent waiting for a usage limit to reset does not count.
 """
 

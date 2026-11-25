@@ -24,3 +24,7 @@ serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
   # Claude Code's reasoning effort: low, medium, high, xhigh or max
   EFFORT: "max"
+  # Active-time budget per task, in seconds (usage-limit pauses do not count);
+  # the task deadline still applies. Without it the CLI spreads over the whole
+  # 6 h deadline at about three times the cost for no better score.
+  MAX_TASK_SEC: "3600"

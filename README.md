@@ -65,8 +65,10 @@ with the task on stdin; later runs use `--resume <uuid>` and a short prompt.
   prompt. Without a reset time it retries every 15 min. If the reset comes
   later than the deadline minus the stop margin and 10 min of work, it ends
   with `done` and the summary. With an API key the CLI retries 429s itself.
-- `MAX_TASK_SEC` (optional, development) caps active time; pauses do not
-  count. The task deadline always applies to wall-clock time.
+- `MAX_TASK_SEC` (`submission.yaml`, 3600) caps active time; pauses do not
+  count. The task deadline always applies to wall-clock time. Without the cap
+  the CLI works until near the 6 h deadline: about three times the cost for
+  no better score on the dev tasks measured.
 - Usage: every model reply's tokens go to `serve.log` and to the evaluator
   (`usage`), completed from the run's `modelUsage` totals; tool calls are
   logged as `tool #n: <name> <args>`.
@@ -86,7 +88,7 @@ docker run -d --rm --name ple-cc --user 1000:1000 --read-only \
   --tmpfs /home/harness:rw,exec,nosuid,size=1g,uid=1000,gid=1000 \
   --cpus 2 --memory 4g --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges \
   -e PORT=8765 -e HOME=/home/harness -e USER=harness \
-  -e MODEL_NAME=claude-opus-5-5 -e EFFORT=max \
+  -e MODEL_NAME=claude-opus-5-5 -e EFFORT=max -e MAX_TASK_SEC=3600 \
   --env-file <(grep '^CLAUDE_CODE_OAUTH_TOKEN=' ../local.env) \
   -p 127.0.0.1:8765:8765 <tag> /opt/harness/venv/bin/python /opt/harness/src/serve.py
 uv run python eval/run.py --url ws://127.0.0.1:8765 --name ple-harness-cc \
@@ -97,7 +99,7 @@ docker logs -f ple-cc                          # serve.log: tool calls, usage, p
 To check such a server without a dev task: `python dev/fake_evaluator.py ws://127.0.0.1:8765`
 (one small task, run in a temporary directory on the host).
 
-Add `-e MAX_TASK_SEC=<s>` to cap active time. This container is not behind the
+Keep `EFFORT` and `MAX_TASK_SEC` equal to `submission.yaml`. This container is not behind the
 kit's egress proxy; the CLI settings above keep it to the model host. A
 `--url` run records no harness digest: the submitted artifacts must come from
 `eval/run.py <entry>` with `google-cloud/claude-opus-5-5`.
