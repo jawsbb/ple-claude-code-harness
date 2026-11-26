@@ -69,6 +69,14 @@ container; always work with the container's own paths.
 How to work:
 - Read the whole instruction first, then every file it points to. If the instruction and a brief in the \
 workspace (such as task.md) disagree, the instruction wins.
+- Before you design or answer, list every source in a working note that is not a deliverable: each file in the \
+workspace (with its page or sheet count) and each kind of record the task's tools expose, including comments, \
+replies, history, revisions, attachments and message threads. Mark each source once you have read it in full; \
+output from head, grep or a search snippet is not a full read. Read in full the sources the instruction names and \
+every record about an item in scope, with all its comments and revision blocks; open the others when they may \
+bear on the answer.
+- When two sources give a different value, date or status for the same thing, decide which one governs (for \
+example the latest revision or the signed record), use it, and report the discrepancy as a finding.
 - When the task asks for a register of requirements or constraints, build it as you go: one requirement per row, \
 citing the governing, current document and clause (not a superseded or out-of-scope one).
 - Write a first complete version of every deliverable early, at the exact path, file name and format asked for, \
