@@ -43,7 +43,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 CLAUDE = shutil.which("claude", path=str(HERE / "node_modules" / ".bin")) or "claude"
 MODEL = os.environ.get("MODEL_NAME", "claude-opus-5-5")
 # reasoning effort: low, medium, high, xhigh or max
-EFFORT = os.environ.get("EFFORT") or "max"
+EFFORT = os.environ.get("EFFORT") or "medium"
 # context size at which the CLI compacts the conversation (100k to 1M tokens)
 AUTOCOMPACT = os.environ.get("AUTOCOMPACT") or "250k"
 # the longest a tool call may take: a command runs up to 600 s

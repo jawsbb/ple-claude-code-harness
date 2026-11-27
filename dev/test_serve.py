@@ -101,7 +101,7 @@ class SolveTest(unittest.TestCase):
     self.assertIn("--session-id", calls[0]["argv"])
     self.assertEqual(session.usages, [("claude-opus-5-5", 115, 7, 100)])
     argv = calls[0]["argv"]
-    self.assertEqual(argv[argv.index("--effort") + 1], "max")
+    self.assertEqual(argv[argv.index("--effort") + 1], "medium")
     self.assertEqual(argv[argv.index("--tools") + 1], "")
 
   def test_pause_until_reset_then_resume_same_session(self):

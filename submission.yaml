@@ -22,8 +22,9 @@ install: >-
   && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
 serve: /opt/harness/venv/bin/python {src}/serve.py
 env:
-  # Claude Code's reasoning effort: low, medium, high, xhigh or max
-  EFFORT: "max"
+  # Claude Code's reasoning effort: low, medium, high, xhigh or max. On the dev
+  # subset the score plateaus from medium; max costs about 1.8 times as much.
+  EFFORT: "medium"
   # Active-time budget per task, in seconds (usage-limit pauses do not count);
   # the task deadline still applies. Without it the CLI spreads over the whole
   # 6 h deadline at about three times the cost for no better score.

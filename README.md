@@ -88,7 +88,7 @@ docker run -d --rm --name ple-cc --user 1000:1000 --read-only \
   --tmpfs /home/harness:rw,exec,nosuid,size=1g,uid=1000,gid=1000 \
   --cpus 2 --memory 4g --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges \
   -e PORT=8765 -e HOME=/home/harness -e USER=harness \
-  -e MODEL_NAME=claude-opus-5-5 -e EFFORT=max -e MAX_TASK_SEC=3600 \
+  -e MODEL_NAME=claude-opus-5-5 -e EFFORT=medium -e MAX_TASK_SEC=3600 \
   --env-file <(grep '^CLAUDE_CODE_OAUTH_TOKEN=' ../local.env) \
   -p 127.0.0.1:8765:8765 <tag> /opt/harness/venv/bin/python /opt/harness/src/serve.py
 uv run python eval/run.py --url ws://127.0.0.1:8765 --name ple-harness-cc \
