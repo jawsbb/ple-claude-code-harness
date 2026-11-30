@@ -1,0 +1,74 @@
+<database_changes>
+=== DATABASE CHANGES SUMMARY ===
+Total rows added: 7
+Total rows deleted: 0
+Total rows modified: 2
+
+2 JSON file(s) excluded from this diff (not application state):
+  .apps_data/.coordinator/checkpoint_observations/physical_time.json: not application state
+  .apps_data/.coordinator/config/config.json: not application state
+
+Tables with changes (8):
+  .apps_data/openproject/openproject_dump.sql:journals: +1 added, -0 deleted, ~0 modified
+  .apps_data/openproject/openproject_dump.sql:sessions: +1 added, -0 deleted, ~0 modified
+  .apps_data/openproject/openproject_dump.sql:settings: +1 added, -0 deleted, ~1 modified
+  .apps_data/openproject/openproject_dump.sql:users: +0 added, -0 deleted, ~1 modified
+  .apps_data/openproject/openproject_dump.sql:watchers: +1 added, -0 deleted, ~0 modified
+  .apps_data/openproject/openproject_dump.sql:work_package_hierarchies: +1 added, -0 deleted, ~0 modified
+  .apps_data/openproject/openproject_dump.sql:work_package_journals: +1 added, -0 deleted, ~0 modified
+  .apps_data/openproject/openproject_dump.sql:work_packages: +1 added, -0 deleted, ~0 modified
+
+(238 tables unchanged)
+
+=== Database: .apps_data/nextcloud_browser/nextcloud.db ===
+
+=== Database: .apps_data/mysql/database_dump.sql ===
+(unchanged)
+
+=== Database: .apps_data/nextcloud_browser/database_dump.sql ===
+
+=== Database: .apps_data/openproject/openproject_dump.sql ===
+
+--- Table: journals ---
+Rows Added (1):
+  {"id": 59, "journable_type": "WorkPackage", "journable_id": 47, "user_id": 4, "notes": "", "created_at": "2026-11-30 15:35:05.613564+00", "version": 1, "updated_at": "2026-11-30 15:35:05.659896+00", "data_type": "Journal::WorkPackageJournal", "data_id": 108, "cause": "{}", "validity_period": "[\"2026-11-30 15:35:05.613564+00\",)", "restricted": "false"}
+
+--- Table: sessions ---
+Rows Added (1):
+  {"id": 8, "session_id": "2::0140f413bc49a012b2c158ff7172636bf2b31ba6d750b8ec74efb504b30245c6", "data": "BAh7C0kiDXBsYXRmb3JtBjoGRUZJIgxVbmtub3duBjsAVEkiDGJyb3dzZXIG\nOwBGSSIUVW5rbm93biBCcm93c2VyBjsAVEkiFGJyb3dzZXJfdmVyc2lvbgY7\nAEZJIgYwBjsAVEkiDHVzZXJfaWQGOwBGaQlJIg91cGRhdGVkX2F0BjsARkl1\nOglUaW1lDc+rH4AqCCqHCjoNbmFub19udW1pAhEBOg1uYW5vX2RlbmkGOg1z\ndWJtaWNybyIHJzA6C29mZnNldGkAOgl6b25lSSIIVVRDBjsARkkiEF9jc3Jm\nX3Rva2VuBjsARkkiMGJVY3JxbDR6QWx2N0ZiZTBQcUlKLVktYk54QURZNEFS\ndmtIMGNoQlU1dmsGOwBG\n", "updated_at": "2026-11-30 15:33:50.768749+00", "user_id": 4}
+
+--- Table: settings ---
+Rows Added (1):
+  {"id": 177, "name": "installation_uuid", "value": "1163bcfd-e0d2-4347-96d2-2cbcab23ac2d", "updated_at": "2026-11-30 15:33:50.707817+00"}
+Rows Modified (1):
+  Before: {"id": 176, "name": "host_name", "value": "127.0.0.1:5009", "updated_at": "2026-11-30 15:32:15.068531+00"}
+  After:  {"id": 176, "name": "host_name", "value": "localhost:5008", "updated_at": "2026-11-30 15:33:50.560063+00"}
+
+
+--- Table: users ---
+Rows Modified (1):
+  Before: {"id": 4, "login": "admin", "firstname": "OpenProject", "lastname": "Admin", "mail": "admin@example.net", "admin": "true", "status": 1, "last_login_on": null, "language": "en", "ldap_auth_source_id": null, "created_at": "2026-11-30 14:58:49.612583+00", "updated_at": "2026-11-30 14:58:49.612583+00", "type": "User", "identity_url": null, "first_login": "true", "force_password_change": "false", "failed_login_count": 0, "last_failed_login_on": null, "consented_at": null, "webauthn_id": null}
+  After:  {"id": 4, "login": "admin", "firstname": "OpenProject", "lastname": "Admin", "mail": "admin@example.net", "admin": "true", "status": 1, "last_login_on": "2026-11-30 15:33:50.63971+00", "language": "en", "ldap_auth_source_id": null, "created_at": "2026-11-30 14:58:49.612583+00", "updated_at": "2026-11-30 15:33:50.644095+00", "type": "User", "identity_url": null, "first_login": "false", "force_password_change": "false", "failed_login_count": 0, "last_failed_login_on": null, "consented_at": null, "webauthn_id": null}
+
+
+--- Table: watchers ---
+Rows Added (1):
+  {"id": 13, "watchable_type": "WorkPackage", "watchable_id": 47, "user_id": 4}
+
+--- Table: work_package_hierarchies ---
+(no stable row key: a changed row shows as one deleted row and one added row)
+Rows Added (1):
+  {"ancestor_id": 47, "descendant_id": 47, "generations": 0}
+
+--- Table: work_package_journals ---
+Rows Added (1):
+  {"id": 108, "type_id": 1, "project_id": 3, "subject": "Halbray Field Solar Site 3 (PXA-2024-0002): items Halbray must settle before the 07/29/2025 pre-PTO backfeed on ALN-159", "description": "Halbray Community Solar LP (Imogen Strathe) asked on 07/09/2025 for a pre-PTO backfeed from feeder ALN-159 on 07/29/2025 under the ISA-Halbray-Field-Site-3 backfeed term. Commissioning replied on 07/14/2025 (Halbray_Backfeed_Reply.docx): **the date cannot be confirmed as the record stands; the backfeed is on hold** until the items below are settled.\n\n**Halbray / Tamsworth must settle before 07/29/2025:**\n\n1. **AUX-1 panelboard and tracker controllers TC-1 to TC-8 are mounted outdoors on enamel-finished steel strut.** Source: Auxiliary Power and Controls Schedule, Drawing E-202 Rev B (06/20/2025), Mounting sheet (\"1-5/8 in. steel strut, green enamel finish\"), array north edge, NEMA 3R. Rule: NEC 2023 \u00a7300.6(A)(1), adopted by Kelloway Township Ordinance 2024-03 (permit EP-25-0418), bars ferrous supports and support hardware protected only by enamel outdoors or in wet locations. AUX-1 is fed from the 30 A breaker in CSB-1, so the backfeed would energize it. Action: Tamsworth Electrical Constructors (permit holder, EC-11847) replaces the supports with corrosion protection approved for outdoor use (hot-dip galvanized, stainless, PVC-coated or listed non-metallic), remounts the equipment and restores bonding before the 07/24/2025 final inspection. R. Vance issues E-202 Rev C, and Halbray sends it to Commissioning.\n2. **Kelloway Township final approval under permit EP-25-0418 is not on the record.** The permit says: \"No permitted work shall be energized before final approval.\" The inspection is booked for 07/24/2025. Action: Tamsworth obtains final approval, and Halbray sends a copy of the written approval to der.program@alleniom.com before 07/29/2025. If the inspection fails or slips, the backfeed date moves.\n\n**Inspection note (not a hold):** the tracker drive circuits are Type TC run along the row piles (E-203 Rev B). Tamsworth should confirm to the inspector that the cable is listed and supported for this use (NEC \u00a7336.10/\u00a7336.12, e.g. TC-ER, sunlight-resistant).\n\n**Commissioning next step:** when items 1 and 2 are received, confirm the backfeed to Halbray in writing and hand it to Distribution Operations for switching under its own switching order. Inverters stay disabled, and there is no parallel operation before written PTO.\n\n**Already met (not in the way):** ISA executed 11/18/2024; written request received 07/09/2025; RTU accepted 07/02/2025; recloser settings issued 06/16/2025; recloser site acceptance 07/07/2025; meter RM-0002 set 07/08/2025.\n\n**Held for PTO (unchanged by the backfeed):** witness test determination; SOC confirmation of live telemetry (TCS-02 \u00a75).\n\n**Out of scope here (separate review):** RTU and recloser (SCADA/EMS Engineering, Distribution Protection Engineering), settings and coordination study (Distribution Protection Engineering), switching (Distribution Operations), queue position (Meera Vellanki), and SIS conditions (Interconnection Studies).\n\n**Record discrepancy:** Commissioning Checklist CX-HB-03 (07/14/2025) lists only the AHJ inspection as open before the backfeed. It does not record the strut defect and should be updated.", "due_date": "2025-07-24", "category_id": null, "status_id": 1, "assigned_to_id": null, "priority_id": 8, "version_id": null, "author_id": 4, "done_ratio": null, "estimated_hours": null, "start_date": "2025-07-14", "parent_id": null, "responsible_id": null, "budget_id": null, "story_points": null, "remaining_hours": null, "derived_estimated_hours": null, "schedule_manually": "true", "duration": 9, "ignore_non_working_days": "false", "derived_remaining_hours": null, "derived_done_ratio": null}
+
+--- Table: work_packages ---
+Rows Added (1):
+  {"id": 47, "type_id": 1, "project_id": 3, "subject": "Halbray Field Solar Site 3 (PXA-2024-0002): items Halbray must settle before the 07/29/2025 pre-PTO backfeed on ALN-159", "description": "Halbray Community Solar LP (Imogen Strathe) asked on 07/09/2025 for a pre-PTO backfeed from feeder ALN-159 on 07/29/2025 under the ISA-Halbray-Field-Site-3 backfeed term. Commissioning replied on 07/14/2025 (Halbray_Backfeed_Reply.docx): **the date cannot be confirmed as the record stands; the backfeed is on hold** until the items below are settled.\n\n**Halbray / Tamsworth must settle before 07/29/2025:**\n\n1. **AUX-1 panelboard and tracker controllers TC-1 to TC-8 are mounted outdoors on enamel-finished steel strut.** Source: Auxiliary Power and Controls Schedule, Drawing E-202 Rev B (06/20/2025), Mounting sheet (\"1-5/8 in. steel strut, green enamel finish\"), array north edge, NEMA 3R. Rule: NEC 2023 \u00a7300.6(A)(1), adopted by Kelloway Township Ordinance 2024-03 (permit EP-25-0418), bars ferrous supports and support hardware protected only by enamel outdoors or in wet locations. AUX-1 is fed from the 30 A breaker in CSB-1, so the backfeed would energize it. Action: Tamsworth Electrical Constructors (permit holder, EC-11847) replaces the supports with corrosion protection approved for outdoor use (hot-dip galvanized, stainless, PVC-coated or listed non-metallic), remounts the equipment and restores bonding before the 07/24/2025 final inspection. R. Vance issues E-202 Rev C, and Halbray sends it to Commissioning.\n2. **Kelloway Township final approval under permit EP-25-0418 is not on the record.** The permit says: \"No permitted work shall be energized before final approval.\" The inspection is booked for 07/24/2025. Action: Tamsworth obtains final approval, and Halbray sends a copy of the written approval to der.program@alleniom.com before 07/29/2025. If the inspection fails or slips, the backfeed date moves.\n\n**Inspection note (not a hold):** the tracker drive circuits are Type TC run along the row piles (E-203 Rev B). Tamsworth should confirm to the inspector that the cable is listed and supported for this use (NEC \u00a7336.10/\u00a7336.12, e.g. TC-ER, sunlight-resistant).\n\n**Commissioning next step:** when items 1 and 2 are received, confirm the backfeed to Halbray in writing and hand it to Distribution Operations for switching under its own switching order. Inverters stay disabled, and there is no parallel operation before written PTO.\n\n**Already met (not in the way):** ISA executed 11/18/2024; written request received 07/09/2025; RTU accepted 07/02/2025; recloser settings issued 06/16/2025; recloser site acceptance 07/07/2025; meter RM-0002 set 07/08/2025.\n\n**Held for PTO (unchanged by the backfeed):** witness test determination; SOC confirmation of live telemetry (TCS-02 \u00a75).\n\n**Out of scope here (separate review):** RTU and recloser (SCADA/EMS Engineering, Distribution Protection Engineering), settings and coordination study (Distribution Protection Engineering), switching (Distribution Operations), queue position (Meera Vellanki), and SIS conditions (Interconnection Studies).\n\n**Record discrepancy:** Commissioning Checklist CX-HB-03 (07/14/2025) lists only the AHJ inspection as open before the backfeed. It does not record the strut defect and should be updated.", "due_date": "2025-07-24", "category_id": null, "status_id": 1, "assigned_to_id": null, "priority_id": 8, "version_id": null, "author_id": 4, "lock_version": 0, "done_ratio": null, "estimated_hours": null, "created_at": "2026-11-30 15:35:05.613564+00", "updated_at": "2026-11-30 15:35:05.659896+00", "start_date": "2025-07-14", "responsible_id": null, "budget_id": null, "position": 1, "story_points": null, "remaining_hours": null, "derived_estimated_hours": null, "schedule_manually": "true", "parent_id": null, "duration": 9, "ignore_non_working_days": "false", "derived_remaining_hours": null, "derived_done_ratio": null, "project_phase_id": null}
+
+=== Database: .apps_data/wiki_js/wiki_dump.sql ===
+
+=== Database: json ===
+</database_changes>

@@ -1,0 +1,5 @@
+Bianca — thank you for sending the revised burn figures. We can't describe the simulation as "validated against the certified test", in the launch materials or anywhere else. Measured against the certified Red Butte result of 118 min, our companion simulation predicts 131 min. That 13 min difference is outside our 11.8 min acceptance band and outside the ±9 min uncertainty of the comparison, so the model needs rework before we can make any validation statement about it.
+
+We have to use the 118 min figure. A post-test correction can only be used once Red Butte reissues its report with a calibration certificate. Only Red Butte (through a reissued report) and then Ironwood (through a new certification) can change the 1-hour rating. Until then the rating of record is 1-hour, and nothing from our work supports a 2-hour figure.
+
+Please also note that an ASTM E119 result, at any rating, is not a wildfire survival time. Our stamp covers CFD thermal analysis only, and the fire-resistance rating is certified separately by others. We're glad to help scope the WUI-exposure testing that a wildfire claim would need. — Gordon
